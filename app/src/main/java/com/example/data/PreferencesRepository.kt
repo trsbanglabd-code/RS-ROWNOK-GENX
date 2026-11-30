@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore by preferencesDataStore(name = "rs_rownok_prefs")
 
 data class TerminalPreferences(
-  val activeScriptName: String = "main.py",
+  val activeScriptName: String = BUILTIN_ENGINE_KEY,
   val autoCheckUpdates: Boolean = true,
   val updateManifestUrl: String = "",
   val lastUpdateCheckMillis: Long = 0L,
@@ -35,8 +35,15 @@ class PreferencesRepository(private val context: Context) {
 
   val preferencesFlow: Flow<TerminalPreferences> =
     context.dataStore.data.map { prefs ->
+      val storedScript = prefs[Keys.ACTIVE_SCRIPT]
+      val normalizedScript =
+        if (storedScript.isNullOrBlank() || storedScript.equals("main.py", ignoreCase = true)) {
+          BUILTIN_ENGINE_KEY
+        } else {
+          storedScript
+        }
       TerminalPreferences(
-        activeScriptName = prefs[Keys.ACTIVE_SCRIPT] ?: "main.py",
+        activeScriptName = normalizedScript,
         autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
         updateManifestUrl = prefs[Keys.UPDATE_MANIFEST_URL] ?: "",
         lastUpdateCheckMillis = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,

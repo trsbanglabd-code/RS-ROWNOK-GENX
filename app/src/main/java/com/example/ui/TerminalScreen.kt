@@ -203,7 +203,7 @@ fun TerminalScreen(viewModel: TerminalViewModel = viewModel()) {
         exportFileLauncher.launch(name)
       },
       onDeleteFile = { viewModel.deleteWorkspaceFile(it) },
-      onRestoreDefaultMain = { viewModel.restoreBundledMainScript() },
+      onUseBuiltinEngine = { viewModel.useBuiltinEngine() },
     )
   }
 

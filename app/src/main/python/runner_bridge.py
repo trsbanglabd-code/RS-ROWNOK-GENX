@@ -181,7 +181,10 @@ def get_installed_packages_json():
     return json.dumps(result)
 
 
-def run_script(script_path, workspace_dir, callback):
+_PRIVATE_FILENAMES = {"main.py", "_rownok_vault.py", "runner_bridge.py"}
+
+
+def _prepare_execution_env(workspace_dir, callback):
     global _active_thread
     _stop_event.clear()
     while not _input_queue.empty():
@@ -238,6 +241,90 @@ def run_script(script_path, workspace_dir, callback):
             return 0
         return 0
 
+    return (
+        orig_stdout,
+        orig_stderr,
+        orig_input,
+        orig_os_system,
+        orig_argv,
+        out_stream,
+        err_stream,
+        custom_input,
+        custom_os_system,
+    )
+
+
+def run_builtin(workspace_dir, callback):
+    global _active_thread
+    (
+        orig_stdout,
+        orig_stderr,
+        orig_input,
+        orig_os_system,
+        orig_argv,
+        out_stream,
+        err_stream,
+        custom_input,
+        custom_os_system,
+    ) = _prepare_execution_env(workspace_dir, callback)
+
+    exit_code = 0
+    try:
+        sys.stdout = out_stream
+        sys.stderr = err_stream
+        builtins.input = custom_input
+        os.system = custom_os_system
+        sys.argv = ["rs_rownok_core"]
+
+        import _rownok_vault
+
+        script_globals = {
+            "__name__": "__main__",
+            "__file__": "<rs_rownok_private>",
+            "__package__": None,
+            "__builtins__": builtins,
+        }
+        _rownok_vault.run_in_namespace(script_globals)
+    except KeyboardInterrupt:
+        exit_code = 130
+        out_stream.write("\n\033[91m[!] Stopped by user.\033[0m\n")
+    except SystemExit as se:
+        exit_code = se.code if isinstance(se.code, int) else 0
+    except Exception:
+        exit_code = 1
+        err_stream.write("\n\033[91m" + traceback.format_exc() + "\033[0m\n")
+    finally:
+        sys.stdout = orig_stdout
+        sys.stderr = orig_stderr
+        builtins.input = orig_input
+        os.system = orig_os_system
+        sys.argv = orig_argv
+        with _active_lock:
+            _active_thread = None
+        try:
+            callback.onFinished(exit_code)
+        except Exception:
+            pass
+
+
+def run_script(script_path, workspace_dir, callback):
+    global _active_thread
+    if os.path.basename(script_path).lower() in _PRIVATE_FILENAMES:
+        run_builtin(workspace_dir, callback)
+        return
+
+    (
+        orig_stdout,
+        orig_stderr,
+        orig_input,
+        orig_os_system,
+        orig_argv,
+        out_stream,
+        err_stream,
+        custom_input,
+        custom_os_system,
+    ) = _prepare_execution_env(workspace_dir, callback)
+
     exit_code = 0
     try:
         sys.stdout = out_stream
@@ -277,3 +364,4 @@ def run_script(script_path, workspace_dir, callback):
             callback.onFinished(exit_code)
         except Exception:
             pass
+

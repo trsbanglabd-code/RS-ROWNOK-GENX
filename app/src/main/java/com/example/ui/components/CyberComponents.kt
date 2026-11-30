@@ -81,6 +81,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.BUILTIN_ENGINE_DISPLAY
+import com.example.data.BUILTIN_ENGINE_KEY
 import com.example.data.ConsoleLine
 import com.example.data.QuickReplyChip
 import com.example.data.TerminalStatus
@@ -207,7 +209,9 @@ fun TopBrandHeader(
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = activeScriptName,
+            text =
+              if (activeScriptName == BUILTIN_ENGINE_KEY) BUILTIN_ENGINE_DISPLAY
+              else activeScriptName,
             style = MaterialTheme.typography.labelMedium,
             color = CyberNeonAqua,
             maxLines = 1,

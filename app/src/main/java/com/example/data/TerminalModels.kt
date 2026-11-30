@@ -2,6 +2,9 @@ package com.example.data
 
 import androidx.compose.ui.text.AnnotatedString
 
+const val BUILTIN_ENGINE_KEY = "__builtin__"
+const val BUILTIN_ENGINE_DISPLAY = "RS ROWNOK CORE (Private)"
+
 enum class TerminalStatus {
   IDLE,
   RUNNING,

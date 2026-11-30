@@ -61,10 +61,37 @@ class PythonRuntimeEngine(private val context: Context) {
       }
     }
 
+  fun startBuiltinEngine(
+    workspaceDir: File,
+    listener: PythonOutputListener,
+  ) {
+    launchPythonCall(listener) { pyCallback ->
+      bridgeModule?.callAttr(
+        "run_builtin",
+        workspaceDir.absolutePath,
+        pyCallback,
+      )
+    }
+  }
+
   fun startScript(
     scriptFile: File,
     workspaceDir: File,
     listener: PythonOutputListener,
+  ) {
+    launchPythonCall(listener) { pyCallback ->
+      bridgeModule?.callAttr(
+        "run_script",
+        scriptFile.absolutePath,
+        workspaceDir.absolutePath,
+        pyCallback,
+      )
+    }
+  }
+
+  private fun launchPythonCall(
+    listener: PythonOutputListener,
+    block: (Any) -> Unit,
   ) {
     if (isRunningFlag) return
     isRunningFlag = true
@@ -105,12 +132,7 @@ class PythonRuntimeEngine(private val context: Context) {
         }
 
       try {
-        bridgeModule?.callAttr(
-          "run_script",
-          scriptFile.absolutePath,
-          workspaceDir.absolutePath,
-          pyCallback,
-        )
+        block(pyCallback)
       } catch (e: Exception) {
         isRunningFlag = false
         listener.onOutput("\u001B[91m[ERROR] ${e.localizedMessage}\u001B[0m\n", true)

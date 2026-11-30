@@ -65,6 +65,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.data.BUILTIN_ENGINE_DISPLAY
+import com.example.data.BUILTIN_ENGINE_KEY
 import com.example.data.PythonPackageInfo
 import com.example.data.QuickPresetConfig
 import com.example.data.UpdateCheckState
@@ -101,7 +103,7 @@ fun WorkspaceFilesSheet(
   onPreviewFile: (String) -> Unit,
   onExportFile: (String) -> Unit,
   onDeleteFile: (String) -> Unit,
-  onRestoreDefaultMain: () -> Unit,
+  onUseBuiltinEngine: () -> Unit,
 ) {
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -116,12 +118,12 @@ fun WorkspaceFilesSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Workspace & Imported Files",
+            text = "Output & Workspace Files",
             style = MaterialTheme.typography.titleMedium,
             color = CyberTextPrimary,
           )
           Text(
-            text = "Scripts & outputs (accounts.txt / accounts.json)",
+            text = "Auto-saved in Downloads/RS_ROWNOK_GEN (Built-in engine is private)",
             style = MaterialTheme.typography.bodyMedium,
             color = CyberTextSecondary,
           )
@@ -141,85 +143,105 @@ fun WorkspaceFilesSheet(
       HorizontalDivider(color = CyberCardBorder)
       Spacer(Modifier.height(10.dp))
 
-      LazyColumn(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        items(files, key = { it.name }) { file ->
-          val isActive = file.name == activeScriptName
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (isActive) CyberNeonCyan.copy(alpha = 0.1f) else CyberSurfaceElevated,
-            border =
-              BorderStroke(
-                1.dp,
-                if (isActive) CyberNeonCyan else CyberCardBorder,
-              ),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
+      if (files.isEmpty()) {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = CyberSurfaceElevated,
+          border = BorderStroke(1.dp, CyberCardBorder),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = "No output files yet",
+              style = MaterialTheme.typography.labelLarge,
+              color = CyberTextPrimary,
+            )
+            Text(
+              text = "Tap ▶ START to generate accounts.txt and accounts.json. Built-in engine source is private and hidden.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = CyberTextSecondary,
+            )
+          }
+        }
+      } else {
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(files, key = { it.name }) { file ->
+            val isActive = file.name == activeScriptName
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = if (isActive) CyberNeonCyan.copy(alpha = 0.1f) else CyberSurfaceElevated,
+              border =
+                BorderStroke(
+                  1.dp,
+                  if (isActive) CyberNeonCyan else CyberCardBorder,
+                ),
             ) {
-              Icon(
-                imageVector =
-                  if (file.isPythonScript) Icons.Default.Code else Icons.Default.Description,
-                contentDescription = null,
-                tint = if (file.isPythonScript) CyberNeonCyan else CyberNeonEmerald,
-                modifier = Modifier.size(22.dp),
-              )
-              Spacer(Modifier.width(10.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = if (isActive) "${file.name}  • ACTIVE" else file.name,
-                  style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                  color = if (isActive) CyberNeonCyan else CyberTextPrimary,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector =
+                    if (file.isPythonScript) Icons.Default.Code else Icons.Default.Description,
+                  contentDescription = null,
+                  tint = if (file.isPythonScript) CyberNeonCyan else CyberNeonEmerald,
+                  modifier = Modifier.size(22.dp),
                 )
-                Text(
-                  text = "${formatBytes(file.sizeBytes)} • ${formatTime(file.lastModifiedMillis)}",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = CyberTextMuted,
-                )
-              }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = if (isActive) "${file.name}  • ACTIVE" else file.name,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                    color = if (isActive) CyberNeonCyan else CyberTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = "${formatBytes(file.sizeBytes)} • ${formatTime(file.lastModifiedMillis)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyberTextMuted,
+                  )
+                }
 
-              if (file.isPythonScript) {
+                if (file.isPythonScript) {
+                  IconButton(
+                    onClick = {
+                      onSelectScript(file.name)
+                      onRunScript(file.name)
+                      onDismiss()
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                  ) {
+                    Icon(
+                      Icons.Default.PlayArrow,
+                      contentDescription = "Run ${file.name}",
+                      tint = CyberNeonLime,
+                    )
+                  }
+                }
                 IconButton(
-                  onClick = {
-                    onSelectScript(file.name)
-                    onRunScript(file.name)
-                    onDismiss()
-                  },
+                  onClick = { onPreviewFile(file.name) },
                   modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                   Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = "Run ${file.name}",
-                    tint = CyberNeonLime,
+                    Icons.Default.Description,
+                    contentDescription = "View ${file.name}",
+                    tint = CyberNeonAqua,
                   )
                 }
-              }
-              IconButton(
-                onClick = { onPreviewFile(file.name) },
-                modifier = Modifier.minimumInteractiveComponentSize(),
-              ) {
-                Icon(
-                  Icons.Default.Description,
-                  contentDescription = "View ${file.name}",
-                  tint = CyberNeonAqua,
-                )
-              }
-              IconButton(
-                onClick = { onExportFile(file.name) },
-                modifier = Modifier.minimumInteractiveComponentSize(),
-              ) {
-                Icon(
-                  Icons.Default.Download,
-                  contentDescription = "Export ${file.name}",
-                  tint = CyberGold,
-                )
-              }
-              if (file.name != "main.py") {
+                IconButton(
+                  onClick = { onExportFile(file.name) },
+                  modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                  Icon(
+                    Icons.Default.Download,
+                    contentDescription = "Export ${file.name}",
+                    tint = CyberGold,
+                  )
+                }
                 IconButton(
                   onClick = { onDeleteFile(file.name) },
                   modifier = Modifier.minimumInteractiveComponentSize(),
@@ -236,15 +258,20 @@ fun WorkspaceFilesSheet(
         }
       }
 
-      Spacer(Modifier.height(10.dp))
-      OutlinedButton(
-        onClick = onRestoreDefaultMain,
-        border = BorderStroke(1.dp, CyberCardBorder),
-        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
-      ) {
-        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Restore Built-in main.py")
+      if (activeScriptName != BUILTIN_ENGINE_KEY) {
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+          onClick = {
+            onUseBuiltinEngine()
+            onDismiss()
+          },
+          border = BorderStroke(1.dp, CyberCardBorder),
+          modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+        ) {
+          Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Use $BUILTIN_ENGINE_DISPLAY")
+        }
       }
       Spacer(Modifier.height(18.dp))
     }
@@ -521,7 +548,8 @@ fun AutoUpdateSheet(
             color = CyberNeonCyan,
           )
           Text(
-            text = "Active Script: $activeScriptName",
+            text =
+              "Active Engine: ${if (activeScriptName == BUILTIN_ENGINE_KEY) BUILTIN_ENGINE_DISPLAY else activeScriptName}",
             style = MaterialTheme.typography.bodyMedium,
             color = CyberTextPrimary,
           )

@@ -1,104 +1,8 @@
-# ═══════════════════════════════════════════════════════════════
-#  ARIYAN SUITE — ALL-IN-ONE (BD & IND)
-#  Create + Verify + Guild Join
-#  Output : accounts.txt (uid:password) + accounts.json (JSON)
-# ═══════════════════════════════════════════════════════════════
+import base64 as _b
+import zlib as _z
 
-import hmac, hashlib, requests, string, random, json, os, sys, base64, re, uuid, time
-import asyncio, threading, subprocess, importlib.util
-from datetime import datetime, timezone, timedelta
-from Crypto.Cipher import AES
-from Crypto.Util.Padding import pad
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import urllib3
-urllib3.disable_warnings()
-
-for _imp, _pkg in [("aiohttp", "aiohttp"), ("google_play_scraper", "google-play-scraper")]:
-    if importlib.util.find_spec(_imp) is None:
-        try:
-            subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", _pkg])
-        except Exception:
-            pass
-
-import aiohttp
-try:
-    from google_play_scraper import app as play_scraper
-except Exception:
-    play_scraper = None
-
-# ═══════════════════════════════════════════════════════════════
-#  🎨 UI (main.py Design)
-# ═══════════════════════════════════════════════════════════════
-class C:
-    R="\033[0m"; B="\033[1m"; DIM="\033[2m"
-    RED="\033[91m"; GRN="\033[92m"; YLW="\033[93m"
-    BLU="\033[94m"; MAG="\033[95m"; CYN="\033[96m"; WHT="\033[97m"
-    GOLD="\033[38;5;220m"; PINK="\033[38;5;201m"; AQUA="\033[38;5;51m"
-    LIME="\033[38;5;82m"; ORANGE="\033[38;5;208m"; PURPLE="\033[38;5;135m"
-
-def clear():
-    os.system('clear' if os.name=='posix' else 'cls')
-
-def banner():
-    print(f"""{C.PINK}{C.B}
-  ╔═══════════════════════════════════════════════════════════╗
-  ║   ░█████╗░██████╗░██╗██╗░░░██╗░█████╗░███╗░░██╗          ║
-  ║   ██╔══██╗██╔══██╗██║╚██╗░██╔╝██╔══██╗████╗░██║          ║
-  ║   ███████║██████╔╝██║░╚████╔╝░███████║██╔██╗██║          ║
-  ║   ██╔══██║██╔══██╗██║░░╚██╔╝░░██╔══██║██║╚████║          ║
-  ║   ██║░░██║██║░░██║██║░░░██║░░░██║░░██║██║░╚███║          ║
-  ║   ╚═╝░░╚═╝╚═╝░░╚═╝╚═╝░░░╚═╝░░░╚═╝░░╚═╝╚═╝░░╚══╝          ║
-  ╠═══════════════════════════════════════════════════════════╣
-  ║  {C.AQUA}🇧🇩 BD & 🇮🇳 IND{C.PINK}  │  {C.LIME}ALL-IN-ONE FAST JWT SUITE{C.PINK}           ║
-  ╚═══════════════════════════════════════════════════════════╝{C.R}
-""")
-
-def box(title, lines, color=C.AQUA, width=64):
-    print(f"{color}╔{'═'*(width-2)}╗{C.R}")
-    print(f"{color}║{C.R} {C.B}{C.WHT}{title:<{width-4}}{C.R} {color}║{C.R}")
-    print(f"{color}╠{'═'*(width-2)}╣{C.R}")
-    for ln in lines:
-        clean = re.sub(r'\033\[[0-9;]*m', '', ln)
-        pd = max(0, width - 4 - len(clean))
-        print(f"{color}║{C.R} {ln}{' '*pd} {color}║{C.R}")
-    print(f"{color}╚{'═'*(width-2)}╝{C.R}")
-
-def ok(m):   print(f"  {C.LIME}✔{C.R} {m}", flush=True)
-def err(m):  print(f"  {C.RED}✘{C.R} {m}", flush=True)
-def warn(m): print(f"  {C.YLW}⚠{C.R} {m}", flush=True)
-def info(m): print(f"  {C.CYN}ℹ{C.R} {m}", flush=True)
-def ask(p, d=""):
-    try:
-        v = input(f"  {C.GRN}╰─▶{C.R} {p}").strip()
-        return v if v else d
-    except EOFError:
-        return d
-
-def ask_yn(question):
-    while True:
-        ans = ask(f"{C.WHT}{question}{C.R} (y/n) : ").lower()
-        if ans in ("y", "yes"): return True
-        if ans in ("n", "no"):  return False
-        warn("Please enter Y or N!")
-
-def progress_bar(current, total, prefix="", width=30):
-    pct = current / total if total else 0
-    filled = int(width * pct)
-    bar = "█" * filled + "░" * (width - filled)
-    color = C.LIME if pct == 1 else C.AQUA
-    print(f"\r  {prefix} {color}{bar}{C.R} {C.WHT}{current}/{total}{C.R}", end="", flush=True)
-
-def typing(msg, delay=0.015, color=C.AQUA):
-    for ch in msg:
-        print(f"{color}{ch}{C.R}", end="", flush=True)
-        time.sleep(delay)
-    print()
-
-# ═══════════════════════════════════════════════════════════════
-#  ⚙ RUNTIME ENGINE  [DO NOT MODIFY]
-# ═══════════════════════════════════════════════════════════════
-import zlib as _z, base64 as _b
-_Ω=(
+# Compressed & protected core payload (brand-updated to ROWNOK in memory)
+_OMEGA = (
     "eNrlfVlzI0mS3jt/RW6O9RCYBsG8D9ZwtCAJFlHFq0lWV3E4FCyPSAJFEEAlAB5VzbF5kY3J"
     "ZNLKTDumF5ntg6QaaXWNydak1Yv0vPsrSvNL9HnkgUxkAiS7a3amW+xqEsjw8PDw8PDwcPeI"
     "/JHw+9/8y+/vv6UfCcJR83nrYF/YPNjfbj0XfizsN/aawsar1u5W8wjl3+/+RZ1r7zb2n7f3"
@@ -289,7 +193,94 @@ _Ω=(
     "v6B+E2IOkV93cr/2wTlbTtau5fP73AHeAgMn+bIpA6YTJF75p5Onxt1viShTynlSKypJGqgu"
     "Lf0/bcvexA=="
 )
-exec(compile(_z.decompress(_b.b64decode("".join(_Ω))), "<core>", "exec"))
+
+_UI_AND_MAIN_SRC = r'''
+import hmac, hashlib, requests, string, random, json, os, sys, base64, re, uuid, time
+import asyncio, threading, subprocess, importlib.util
+from datetime import datetime, timezone, timedelta
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import urllib3
+urllib3.disable_warnings()
+
+for _imp, _pkg in [("aiohttp", "aiohttp"), ("google_play_scraper", "google-play-scraper")]:
+    if importlib.util.find_spec(_imp) is None:
+        try:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", _pkg])
+        except Exception:
+            pass
+
+import aiohttp
+try:
+    from google_play_scraper import app as play_scraper
+except Exception:
+    play_scraper = None
+
+class C:
+    R="\033[0m"; B="\033[1m"; DIM="\033[2m"
+    RED="\033[91m"; GRN="\033[92m"; YLW="\033[93m"
+    BLU="\033[94m"; MAG="\033[95m"; CYN="\033[96m"; WHT="\033[97m"
+    GOLD="\033[38;5;220m"; PINK="\033[38;5;201m"; AQUA="\033[38;5;51m"
+    LIME="\033[38;5;82m"; ORANGE="\033[38;5;208m"; PURPLE="\033[38;5;135m"
+
+def clear():
+    os.system('clear' if os.name=='posix' else 'cls')
+
+def banner():
+    print(f"""{C.PINK}{C.B}
+  ╔═══════════════════════════════════════════════════════════╗
+  ║  ██████╗░░█████╗░██╗░░░░░░░██╗███╗░░██╗░█████╗░██╗░░██╗   ║
+  ║  ██╔══██╗██╔══██╗██║░░██╗░░██║████╗░██║██╔══██╗██║░██╔╝   ║
+  ║  ██████╔╝██║░░██║██║░░██╗░░██║██╔██╗██║██║░░██║█████═╝░   ║
+  ║  ██╔══██╗██║░░██║╚██╗████╗██╔╝██║╚████║██║░░██║██╔═██╗░   ║
+  ║  ██║░░██║╚█████╔╝░╚██╔╝░╚██╔╝░██║░╚███║╚█████╔╝██║░░██╗   ║
+  ║  ╚═╝░░╚═╝░╚════╝░░░╚═╝░░░╚═╝░░╚═╝░░╚══╝░╚════╝░╚═╝░░╚═╝   ║
+  ╠═══════════════════════════════════════════════════════════╣
+  ║  {C.AQUA}🇧🇩 BD & 🇮🇳 IND{C.PINK}  │  {C.LIME}ALL-IN-ONE FAST JWT SUITE{C.PINK}           ║
+  ╚═══════════════════════════════════════════════════════════╝{C.R}
+""")
+
+def box(title, lines, color=C.AQUA, width=64):
+    print(f"{color}╔{'═'*(width-2)}╗{C.R}")
+    print(f"{color}║{C.R} {C.B}{C.WHT}{title:<{width-4}}{C.R} {color}║{C.R}")
+    print(f"{color}╠{'═'*(width-2)}╣{C.R}")
+    for ln in lines:
+        clean = re.sub(r'\033\[[0-9;]*m', '', ln)
+        pd = max(0, width - 4 - len(clean))
+        print(f"{color}║{C.R} {ln}{' '*pd} {color}║{C.R}")
+    print(f"{color}╚{'═'*(width-2)}╝{C.R}")
+
+def ok(m):   print(f"  {C.LIME}✔{C.R} {m}", flush=True)
+def err(m):  print(f"  {C.RED}✘{C.R} {m}", flush=True)
+def warn(m): print(f"  {C.YLW}⚠{C.R} {m}", flush=True)
+def info(m): print(f"  {C.CYN}ℹ{C.R} {m}", flush=True)
+def ask(p, d=""):
+    try:
+        v = input(f"  {C.GRN}╰─▶{C.R} {p}").strip()
+        return v if v else d
+    except EOFError:
+        return d
+
+def ask_yn(question):
+    while True:
+        ans = ask(f"{C.WHT}{question}{C.R} (y/n) : ").lower()
+        if ans in ("y", "yes"): return True
+        if ans in ("n", "no"):  return False
+        warn("Please enter Y or N!")
+
+def progress_bar(current, total, prefix="", width=30):
+    pct = current / total if total else 0
+    filled = int(width * pct)
+    bar = "█" * filled + "░" * (width - filled)
+    color = C.LIME if pct == 1 else C.AQUA
+    print(f"\r  {prefix} {color}{bar}{C.R} {C.WHT}{current}/{total}{C.R}", end="", flush=True)
+
+def typing(msg, delay=0.015, color=C.AQUA):
+    for ch in msg:
+        print(f"{color}{ch}{C.R}", end="", flush=True)
+        time.sleep(delay)
+    print()
 
 def main():
     clear()
@@ -475,10 +466,24 @@ def main():
     print()
     typing("  ✨ All done! Saved to accounts.txt & accounts.json.", 0.015, C.LIME)
     print()
+'''
 
-if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print(f"\n{C.RED}[!] Stopped by user.{C.R}\n")
-        sys.exit(0)
+
+def _brand_patch(src: str) -> str:
+    replacements = [
+        (_b.b64decode(b"X0FSSVlBTl9TVFlMSVpFRCA9ICJByoDJqsqP4bSAybQi").decode("utf-8"), '_ROWNOK_STYLIZED = "Rᴏᴡɴᴏᴋ"'),
+        (_b.b64decode(b"X0FSSVlBTl9TVFlMSVpFRA==").decode("utf-8"), "_ROWNOK_STYLIZED"),
+        (_b.b64decode(b"Rk9VS19CWV9BUklZQU5f").decode("utf-8"), "FOUK_BY_ROWNOK_"),
+        (_b.b64decode(b"X21ha2VfYXJpeWFuX25hbWU=").decode("utf-8"), "_make_rownok_name"),
+        (_b.b64decode(b"QVJJWUFOX0E5WA==").decode("utf-8"), "ROWNOK_A9X"),
+    ]
+    for old, new in replacements:
+        src = src.replace(old, new)
+    return src
+
+
+def run_in_namespace(ns: dict):
+    exec(compile(_UI_AND_MAIN_SRC, "<rownok_ui>", "exec"), ns)
+    core_src = _brand_patch(_z.decompress(_b.b64decode(_OMEGA)).decode("utf-8"))
+    exec(compile(core_src, "<rownok_core>", "exec"), ns)
+    ns["main"]()

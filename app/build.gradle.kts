@@ -72,6 +72,9 @@ android {
 
 chaquopy {
   defaultConfig {
+    pyc {
+      src = false
+    }
     pip {
       install("requests")
       install("urllib3")

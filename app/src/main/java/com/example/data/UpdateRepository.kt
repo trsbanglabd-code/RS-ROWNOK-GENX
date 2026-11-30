@@ -24,12 +24,14 @@ class UpdateRepository(private val workspaceRepository: WorkspaceRepository) {
     withContext(Dispatchers.IO) {
       val now = System.currentTimeMillis()
       val trimmed = manifestUrl.trim()
+      val displayName =
+        if (activeScriptName == BUILTIN_ENGINE_KEY) BUILTIN_ENGINE_DISPLAY else activeScriptName
       if (trimmed.isEmpty()) {
         val localHash = workspaceRepository.sha256(activeScriptName).take(12)
         return@withContext UpdateCheckState.UpToDate(
           checkedAtMillis = now,
           message =
-            "Bundled engine v${BuildConfig.VERSION_NAME} verified • $activeScriptName [$localHash]",
+            "Bundled engine v${BuildConfig.VERSION_NAME} verified • $displayName [$localHash]",
         )
       }
 
@@ -62,7 +64,8 @@ class UpdateRepository(private val workspaceRepository: WorkspaceRepository) {
           val localHash = workspaceRepository.sha256(activeScriptName)
           val appHasUpdate = remoteAppCode > BuildConfig.VERSION_CODE
           val scriptHasUpdate =
-            scriptUrl != null &&
+            activeScriptName != BUILTIN_ENGINE_KEY &&
+              scriptUrl != null &&
               scriptSha != null &&
               !scriptSha.equals(localHash, ignoreCase = true)
 

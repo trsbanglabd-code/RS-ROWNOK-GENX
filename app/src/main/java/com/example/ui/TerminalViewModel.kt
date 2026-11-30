@@ -9,6 +9,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.BUILTIN_ENGINE_DISPLAY
+import com.example.data.BUILTIN_ENGINE_KEY
 import com.example.data.ConsoleLine
 import com.example.data.PreferencesRepository
 import com.example.data.PythonOutputListener
@@ -40,7 +42,7 @@ data class TerminalUiState(
   val status: TerminalStatus = TerminalStatus.IDLE,
   val isOnline: Boolean = true,
   val elapsedSeconds: Long = 0L,
-  val activeScriptName: String = "main.py",
+  val activeScriptName: String = BUILTIN_ENGINE_KEY,
   val consoleLines: List<ConsoleLine> = emptyList(),
   val quickReplyChips: List<QuickReplyChip> = emptyList(),
   val waitingPrompt: String? = null,
@@ -75,7 +77,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
   init {
     observeConnectivity()
     viewModelScope.launch {
-      workspaceRepo.ensureBundledScriptsInstalled()
+      workspaceRepo.cleanupLegacyPrivateFiles()
       refreshWorkspaceFiles()
 
       launch {
@@ -112,12 +114,16 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  private fun displayEngineName(scriptKey: String): String =
+    if (scriptKey == BUILTIN_ENGINE_KEY) BUILTIN_ENGINE_DISPLAY else scriptKey
+
   private fun appendSystemBootBanner(scriptName: String) {
+    val label = displayEngineName(scriptName)
     val banner = buildString {
       append("\u001B[38;5;51m╔══════════════════════════════════════════════════════════╗\u001B[0m\n")
-      append("\u001B[38;5;51m║\u001B[1m\u001B[97m  RS ROWNOK GEN v${BuildConfig.VERSION_NAME}  •  PRE-LOADED PYTHON TERMINAL   \u001B[0m\u001B[38;5;51m║\u001B[0m\n")
+      append("\u001B[38;5;51m║\u001B[1m\u001B[97m  RS ROWNOK GEN v${BuildConfig.VERSION_NAME}  •  PRIVATE PYTHON TERMINAL      \u001B[0m\u001B[38;5;51m║\u001B[0m\n")
       append("\u001B[38;5;51m╠══════════════════════════════════════════════════════════╣\u001B[0m\n")
-      append("\u001B[38;5;51m║\u001B[0m  \u001B[38;5;82m●\u001B[0m Active Script : \u001B[97m$scriptName\u001B[0m (Pre-Imported)          \u001B[38;5;51m║\u001B[0m\n")
+      append("\u001B[38;5;51m║\u001B[0m  \u001B[38;5;82m●\u001B[0m Active Engine : \u001B[97m$label\u001B[0m\n")
       append("\u001B[38;5;51m║\u001B[0m  \u001B[38;5;51m●\u001B[0m Libraries     : \u001B[38;5;220mrequests, aiohttp, Crypto, scraper\u001B[0m \u001B[38;5;51m║\u001B[0m\n")
       append("\u001B[38;5;51m║\u001B[0m  \u001B[38;5;201m●\u001B[0m Tap \u001B[38;5;82m▶ START\u001B[0m to launch automatically in seconds.      \u001B[38;5;51m║\u001B[0m\n")
       append("\u001B[38;5;51m╚══════════════════════════════════════════════════════════╝\u001B[0m\n")
@@ -131,8 +137,9 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
       return
     }
     val scriptName = _uiState.value.activeScriptName
-    val scriptFile = workspaceRepo.resolveScriptFile(scriptName)
-    if (!scriptFile.exists()) {
+    val isBuiltin = scriptName == BUILTIN_ENGINE_KEY
+    val scriptFile = if (isBuiltin) null else workspaceRepo.resolveScriptFile(scriptName)
+    if (!isBuiltin && (scriptFile == null || !scriptFile.exists())) {
       appendRawOutput("\u001B[91m  ✘ Script not found: $scriptName\u001B[0m\n", true)
       return
     }
@@ -147,52 +154,65 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
       )
     }
     appendRawOutput(
-      "\u001B[38;5;51m[RS ROWNOK GEN]\u001B[0m Launching \u001B[97m$scriptName\u001B[0m...\n",
+      "\u001B[38;5;51m[RS ROWNOK GEN]\u001B[0m Launching \u001B[97m${displayEngineName(scriptName)}\u001B[0m...\n",
       false,
     )
 
-    pythonEngine.startScript(
-      scriptFile = scriptFile,
-      workspaceDir = workspaceRepo.workspaceDir,
-      listener =
-        object : PythonOutputListener {
-          override fun onOutput(chunk: String, isError: Boolean) {
-            viewModelScope.launch(Dispatchers.Main) { appendRawOutput(chunk, isError) }
-          }
+    val listener =
+      object : PythonOutputListener {
+        override fun onOutput(chunk: String, isError: Boolean) {
+          viewModelScope.launch(Dispatchers.Main) { appendRawOutput(chunk, isError) }
+        }
 
-          override fun onWaitingInput(prompt: String) {
-            viewModelScope.launch(Dispatchers.Main) { handleWaitingInput(prompt) }
-          }
+        override fun onWaitingInput(prompt: String) {
+          viewModelScope.launch(Dispatchers.Main) { handleWaitingInput(prompt) }
+        }
 
-          override fun onClear() {
-            viewModelScope.launch(Dispatchers.Main) { clearConsole() }
-          }
+        override fun onClear() {
+          viewModelScope.launch(Dispatchers.Main) { clearConsole() }
+        }
 
-          override fun onFinished(exitCode: Int) {
-            viewModelScope.launch(Dispatchers.Main) {
-              stopElapsedTimer()
-              val nextStatus =
-                when {
-                  exitCode == 0 -> TerminalStatus.COMPLETED
-                  exitCode == 130 -> TerminalStatus.IDLE
-                  else -> TerminalStatus.ERROR
-                }
-              _uiState.update {
-                it.copy(
-                  status = nextStatus,
-                  quickReplyChips = emptyList(),
-                  waitingPrompt = null,
-                )
+        override fun onFinished(exitCode: Int) {
+          viewModelScope.launch(Dispatchers.Main) {
+            stopElapsedTimer()
+            val nextStatus =
+              when {
+                exitCode == 0 -> TerminalStatus.COMPLETED
+                exitCode == 130 -> TerminalStatus.IDLE
+                else -> TerminalStatus.ERROR
               }
-              appendRawOutput(
-                "\n\u001B[38;5;51m[RS ROWNOK GEN]\u001B[0m Process exited (code $exitCode).\n",
-                exitCode != 0 && exitCode != 130,
+            _uiState.update {
+              it.copy(
+                status = nextStatus,
+                quickReplyChips = emptyList(),
+                waitingPrompt = null,
               )
-              refreshWorkspaceFiles()
+            }
+            appendRawOutput(
+              "\n\u001B[38;5;51m[RS ROWNOK GEN]\u001B[0m Process exited (code $exitCode).\n",
+              exitCode != 0 && exitCode != 130,
+            )
+            refreshWorkspaceFiles()
+            val syncedFiles = workspaceRepo.syncOutputsToDownloads()
+            if (syncedFiles.isNotEmpty()) {
+              appendRawOutput(
+                "\u001B[38;5;82m  ✔ Saved to Phone Storage: Downloads/RS_ROWNOK_GEN/ (${syncedFiles.joinToString(", ")})\u001B[0m\n",
+                false,
+              )
             }
           }
-        },
-    )
+        }
+      }
+
+    if (isBuiltin) {
+      pythonEngine.startBuiltinEngine(workspaceDir = workspaceRepo.workspaceDir, listener = listener)
+    } else {
+      pythonEngine.startScript(
+        scriptFile = scriptFile!!,
+        workspaceDir = workspaceRepo.workspaceDir,
+        listener = listener,
+      )
+    }
   }
 
   fun stopScript() {
@@ -285,6 +305,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         val fileName = parts.getOrNull(1)?.trim()
         if (fileName.isNullOrBlank()) {
           appendRawOutput("  \u001B[93mUsage: cat <filename>\u001B[0m\n", false)
+        } else if (workspaceRepo.isPrivateProtectedName(fileName)) {
+          appendRawOutput("  \u001B[91m✘ Access denied: Built-in engine is private.\u001B[0m\n", true)
         } else {
           viewModelScope.launch {
             val content = workspaceRepo.readFileContent(fileName)
@@ -300,9 +322,9 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
       "help" -> {
         val helpText = buildString {
           append("  \u001B[38;5;51mBeginner Commands:\u001B[0m\n")
-          append("   • \u001B[38;5;82mstart\u001B[0m   — Run active Python script (${_uiState.value.activeScriptName})\n")
-          append("   • \u001B[38;5;82mls\u001B[0m      — List files in workspace (scripts, accounts.txt, json)\n")
-          append("   • \u001B[38;5;82mcat <f>\u001B[0m — View file contents in console\n")
+          append("   • \u001B[38;5;82mstart\u001B[0m   — Run active engine (${displayEngineName(_uiState.value.activeScriptName)})\n")
+          append("   • \u001B[38;5;82mls\u001B[0m      — List output files (accounts.txt, accounts.json)\n")
+          append("   • \u001B[38;5;82mcat <f>\u001B[0m — View output file contents in console\n")
           append("   • \u001B[38;5;82mpkgs\u001B[0m    — List pre-installed Python libraries\n")
           append("   • \u001B[38;5;82mupdate\u001B[0m  — Check auto-update system\n")
           append("   • \u001B[38;5;82mclear\u001B[0m   — Clear console output\n")
@@ -412,12 +434,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
-  fun restoreBundledMainScript() {
+  fun useBuiltinEngine() {
     viewModelScope.launch {
-      val restored = workspaceRepo.restoreDefaultMainScript()
-      prefsRepo.setActiveScriptName(restored.name)
-      refreshWorkspaceFiles()
-      showMessage("Restored default main.py")
+      prefsRepo.setActiveScriptName(BUILTIN_ENGINE_KEY)
+      showMessage("Switched to $BUILTIN_ENGINE_DISPLAY")
     }
   }
 
@@ -425,8 +445,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     viewModelScope.launch {
       workspaceRepo.deleteFile(fileName)
       if (_uiState.value.activeScriptName == fileName) {
-        workspaceRepo.ensureBundledScriptsInstalled()
-        prefsRepo.setActiveScriptName("main.py")
+        prefsRepo.setActiveScriptName(BUILTIN_ENGINE_KEY)
       }
       refreshWorkspaceFiles()
       showMessage("Deleted $fileName")
