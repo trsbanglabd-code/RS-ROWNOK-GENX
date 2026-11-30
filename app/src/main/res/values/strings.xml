@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">RS ROWNOK GEN</string>
+    <string name="console_title">LIVE CONSOLE</string>
+    <string name="status_online">ONLINE</string>
+    <string name="status_offline">OFFLINE</string>
+    <string name="btn_start">START</string>
+    <string name="btn_stop">STOP</string>
+    <string name="btn_restart">RESTART</string>
+    <string name="command_hint">Enter command...</string>
+    <string name="cd_app_emblem">RS ROWNOK GEN Terminal Emblem</string>
+    <string name="cd_import_script">Import Python script</string>
+    <string name="cd_workspace_files">Open workspace files</string>
+    <string name="cd_auto_update">Auto-update system</string>
+    <string name="cd_packages">Pre-installed Python packages</string>
+    <string name="cd_quick_preset">5-Second Quick Preset</string>
+    <string name="cd_scroll_bottom">Scroll to bottom</string>
+    <string name="cd_send_command">Send command</string>
+</resources>

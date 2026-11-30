@@ -1,0 +1,6 @@
+{
+  "name": "RS ROWNOK GEN",
+  "description": "Beginner-friendly mobile Python terminal with pre-installed packages, instant script execution, file workspace manager, and auto-update system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
