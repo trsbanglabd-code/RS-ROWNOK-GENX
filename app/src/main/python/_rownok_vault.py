@@ -430,20 +430,37 @@ def main():
             color=C.AQUA)
         print()
 
-        with ThreadPoolExecutor(max_workers=min(len(accounts),10)) as ex:
-            futures = {ex.submit(_join_sync, a["uid"], a["password"], clan_id, region): a
-                       for a in accounts}
+        with ThreadPoolExecutor(max_workers=min(len(accounts), 10)) as ex:
+            futures = {
+                ex.submit(
+                    _join_sync,
+                    a["uid"],
+                    a["password"],
+                    clan_id,
+                    region,
+                    a.get("jwt_token"),
+                    None,
+                    rel_ver,
+                    a.get("name"),
+                    vc,
+                ): a
+                for a in accounts
+            }
             done = 0
             for fut in as_completed(futures):
-                a = futures[fut]; success, nick = fut.result()
+                a = futures[fut]
+                success, detail = fut.result()
                 done += 1
                 if success:
                     joined += 1
-                    print(f"\r{' '*65}\r  {C.LIME}✔{C.R} Joined: {C.WHT}{nick}{C.R} ({a['uid']})")
+                    a["clan_id"] = str(clan_id)
+                    shown = detail or a.get("name") or a["uid"]
+                    print(f"\r{' '*65}\r  {C.LIME}✔{C.R} Joined: {C.WHT}{shown}{C.R} ({a['uid']})")
+                else:
+                    reason = detail or "Join failed"
+                    print(f"\r{' '*65}\r  {C.RED}✘{C.R} Failed ({a['uid']}): {C.YLW}{reason}{C.R}")
                 progress_bar(done, len(accounts), prefix=f"{C.CYN}Progress{C.R}")
         print()
-        for a in accounts:
-            a["clan_id"] = str(clan_id)
 
     j_add, j_tot, t_add, t_tot = save_accounts(accounts)
 
@@ -469,6 +486,286 @@ def main():
 '''
 
 
+_SAVE_OVERRIDE_SRC = r'''
+def save_accounts(accounts):
+    base_dir = os.getcwd()
+    account_json_path = os.path.join(base_dir, "accounts.json")
+    account_txt_path = os.path.join(base_dir, "accounts.txt")
+
+    existing = []
+    if os.path.exists(account_json_path):
+        try:
+            with open(account_json_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, list):
+                    existing = loaded
+        except Exception:
+            existing = []
+
+    have_json = {str(a.get("uid")) for a in existing if isinstance(a, dict) and "uid" in a}
+    json_added = 0
+    for a in accounts:
+        uid_s = str(a["uid"])
+        if uid_s in have_json:
+            continue
+        clean_entry = {k: v for k, v in a.items() if k != "actions"}
+        existing.append(clean_entry)
+        have_json.add(uid_s)
+        json_added += 1
+
+    tmp_json = account_json_path + ".tmp"
+    with open(tmp_json, "w", encoding="utf-8") as f:
+        json.dump(existing, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_json, account_json_path)
+
+    txt_entries = []
+    if os.path.exists(account_txt_path):
+        try:
+            with open(account_txt_path, "r", encoding="utf-8") as f:
+                raw_txt = f.read().strip()
+            if raw_txt.startswith("["):
+                loaded_txt = json.loads(raw_txt)
+                if isinstance(loaded_txt, list):
+                    for item in loaded_txt:
+                        if isinstance(item, dict) and "uid" in item and "password" in item:
+                            txt_entries.append({
+                                "uid": str(item["uid"]),
+                                "password": str(item["password"]),
+                            })
+            else:
+                for line in raw_txt.splitlines():
+                    if ":" in line:
+                        u_part, p_part = line.strip().split(":", 1)
+                        if u_part:
+                            txt_entries.append({"uid": u_part, "password": p_part})
+        except Exception:
+            txt_entries = []
+
+    have_txt = {entry["uid"] for entry in txt_entries}
+    txt_added = 0
+    for a in accounts:
+        u = str(a["uid"])
+        if u in have_txt:
+            continue
+        txt_entries.append({
+            "uid": u,
+            "password": str(a["password"]),
+        })
+        have_txt.add(u)
+        txt_added += 1
+
+    tmp_txt = account_txt_path + ".tmp"
+    with open(tmp_txt, "w", encoding="utf-8") as f:
+        json.dump(txt_entries, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_txt, account_txt_path)
+
+    return json_added, len(existing), txt_added, len(txt_entries)
+'''
+
+
+_GUILD_OVERRIDE_SRC = r'''
+CLAN_JOIN_API = ""
+_ORIG_EXTRACT_ML = extract_major_login
+_SURL_BY_JWT = {}
+_SURL_LOCK = threading.Lock()
+
+
+def extract_major_login(ml_resp):
+    res = _ORIG_EXTRACT_ML(ml_resp)
+    if isinstance(res, dict) and res.get("jwt") and res.get("url"):
+        u = str(res["url"]).strip()
+        if not u.startswith(("http://", "https://")):
+            u = "https://" + u
+        u = u.rstrip("/")
+        with _SURL_LOCK:
+            _SURL_BY_JWT[res["jwt"]] = u
+    return res
+
+
+def _extract_join_error(resp):
+    if resp is None:
+        return "No response"
+    code = getattr(resp, "status_code", 0)
+    raw = getattr(resp, "content", b"") or b""
+    txt = raw.decode("utf-8", errors="ignore").strip()
+    m = re.search(r"(BR_[A-Z0-9_]+|ERR_[A-Z0-9_]+)", txt)
+    if m:
+        return f"HTTP {code}: {m.group(1)}"
+    if txt.startswith("{"):
+        try:
+            j = json.loads(txt)
+            msg = j.get("message") or j.get("error") or j.get("code")
+            if msg is not None:
+                return f"HTTP {code}: {msg}"
+        except Exception:
+            pass
+    if raw:
+        for off in (0, 64, 32):
+            if off < len(raw):
+                try:
+                    dp = dec_proto(raw[off:])
+                    if dp:
+                        for v in dp.values():
+                            if isinstance(v, str) and ("BR_" in v or "ERR_" in v or len(v) > 2):
+                                return f"HTTP {code}: {v}"
+                except Exception:
+                    pass
+    if txt and len(txt) <= 80 and all(32 <= ord(ch) < 127 for ch in txt):
+        return f"HTTP {code}: {txt}"
+    return f"HTTP {code}"
+
+
+def _relogin_for_clan(session, uid, password, region="BD", vc=None):
+    reg = str(region or "BD").upper()
+    aliases = REGION_ALIASES.get(reg, [reg])
+    if vc:
+        rel_ver, remote_v, major_base, api_base, appv = vc
+    else:
+        rel_ver, remote_v, major_base, api_base, appv = check_version(reg)
+    client_ver = remote_v or appv
+    ua = random_ua(reg, appv)
+    dev_id = _random_device_id()
+
+    tok_payload = (
+        '{"client_id":100067,"client_secret":"%s","client_type":2,'
+        '"device_id":"%s","password":"%s","response_type":"token","uid":%s}'
+    ) % (API_HEX_KEY, dev_id, password, uid)
+    th = dict(REG_HEADERS)
+    th["Host"] = api_base.replace("https://", "").replace("http://", "").split("/")[0]
+    th["User-Agent"] = ua
+    th["Cookie"] = COOKIE
+    th["Authorization"] = f"Signature {gen_signature(tok_payload)}"
+    r = session.post(f"{api_base}/api/v2/oauth/guest/token:grant", headers=th, data=tok_payload, timeout=15, verify=False)
+    if r.status_code != 200:
+        return None, None, rel_ver, f"Auth HTTP {r.status_code}"
+    j = r.json()
+    if j.get("code") != 0:
+        return None, None, rel_ver, f"Auth code {j.get('code')}"
+    access_token = j["data"]["access_token"]
+    open_id = j["data"]["open_id"]
+
+    enc_login, _ = build_majorlogin_payload(open_id, access_token, region=reg, client_ver=client_ver)
+    if not enc_login:
+        return None, None, rel_ver, "Login payload error"
+    mh = dict(MAJOR_HEADERS)
+    mh["User-Agent"] = ua
+    mh["ReleaseVersion"] = str(rel_ver)
+    mh["X-GA-SV"] = str(int(time.time()))
+    mh["Authorization"] = f"Bearer {access_token}"
+    r = session.post(f"{major_base}/MajorLogin", headers=mh, data=enc_login, timeout=15, verify=False)
+    if r.status_code != 200:
+        return None, None, rel_ver, f"MajorLogin HTTP {r.status_code}"
+    parsed = extract_major_login(r.content)
+    jwt = parsed.get("jwt") if parsed else None
+    surl = parsed.get("url") if parsed else None
+
+    if not surl and jwt:
+        ch_hdr = dict(MAJOR_HEADERS)
+        ch_hdr["User-Agent"] = ua
+        ch_hdr["ReleaseVersion"] = str(rel_ver)
+        ch_hdr["X-GA-SV"] = str(int(time.time()))
+        ch_hdr["Authorization"] = f"Bearer {jwt}"
+        for reg_try in aliases:
+            cr_enc = encrypt_bytes(build_proto({1: reg_try}))
+            cr = session.post(f"{major_base}/ChooseRegion", headers=ch_hdr, data=cr_enc, timeout=15, verify=False)
+            if cr.status_code == 200:
+                r2 = session.post(f"{major_base}/MajorLogin", headers=mh, data=enc_login, timeout=15, verify=False)
+                p2 = extract_major_login(r2.content) if r2.status_code == 200 else None
+                if p2 and p2.get("url"):
+                    jwt = p2.get("jwt") or jwt
+                    surl = p2["url"]
+                    break
+
+    if not jwt or not surl:
+        return None, None, rel_ver, "Missing session URL"
+    if not surl.startswith(("http://", "https://")):
+        surl = "https://" + surl
+    surl = surl.rstrip("/")
+
+    gld_hdr = dict(MAJOR_HEADERS)
+    gld_hdr["User-Agent"] = ua
+    gld_hdr["ReleaseVersion"] = str(rel_ver)
+    gld_hdr["X-GA-SV"] = str(int(time.time()))
+    gld_hdr["Authorization"] = f"Bearer {jwt}"
+    session.post(f"{surl}/GetLoginData", headers=gld_hdr, data=enc_login, timeout=15, verify=False)
+    return jwt, surl, rel_ver, None
+
+
+def _post_request_join_clan(session, jwt, surl, rel_ver, clan_id):
+    hdrs = _client_headers(jwt, surl, rel_ver)
+    hdrs["x-ga-sv"] = str(int(time.time()))
+    payload = encrypt_bytes(build_proto({1: int(clan_id)}))
+    r = session.post(f"{surl}/RequestJoinClan", headers=hdrs, data=payload, timeout=15, verify=False)
+    if r.status_code == 200:
+        if r.content:
+            txt = r.content.decode("utf-8", errors="ignore")
+            m = re.search(r"(BR_[A-Z0-9_]+|ERR_[A-Z0-9_]+)", txt)
+            if m:
+                return False, m.group(1), r.status_code
+        return True, "OK", 200
+    return False, _extract_join_error(r), r.status_code
+
+
+def _join_sync(uid, password, clan_id, region="BD", jwt_token=None, surl=None, rel_ver=None, nick=None, vc=None):
+    display_name = str(nick or uid)
+    try:
+        cid_int = int(str(clan_id).strip())
+    except Exception:
+        return False, "Invalid Guild UID"
+
+    session = make_session()
+    try:
+        cur_jwt = jwt_token
+        with _SURL_LOCK:
+            cur_surl = surl or (_SURL_BY_JWT.get(cur_jwt) if cur_jwt else None)
+        cur_rel = rel_ver or (vc[0] if vc else FALLBACK_RELEASE_VERSION)
+        last_err = "Join failed"
+
+        for attempt in range(3):
+            try:
+                if not cur_jwt or not cur_surl:
+                    cur_jwt, cur_surl, cur_rel, auth_err = _relogin_for_clan(session, uid, password, region, vc)
+                    if not cur_jwt or not cur_surl:
+                        last_err = auth_err or "Login failed"
+                        if attempt < 2:
+                            time.sleep(1.0)
+                        continue
+
+                ok_flag, msg, status = _post_request_join_clan(session, cur_jwt, cur_surl, cur_rel, cid_int)
+                if ok_flag:
+                    return True, display_name
+
+                last_err = msg
+                if status in (401, 403):
+                    cur_jwt = None
+                    cur_surl = None
+                    if attempt < 2:
+                        time.sleep(0.5)
+                    continue
+                if status in (429, 500, 502, 503, 504):
+                    if attempt < 2:
+                        time.sleep(1.2)
+                    continue
+                # Deterministic server rejection (e.g. HTTP 400 guild full/level/not found)
+                return False, last_err
+            except Exception as exc:
+                last_err = str(exc)[:60] or "Network error"
+                if attempt < 2:
+                    time.sleep(1.0)
+
+        return False, last_err
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
+
+
+async def _join_async(uid, password, clan_id, region="BD"):
+    return _join_sync(uid, password, clan_id, region)
+'''
+
+
 def _brand_patch(src: str) -> str:
     replacements = [
         (_b.b64decode(b"X0FSSVlBTl9TVFlMSVpFRCA9ICJByoDJqsqP4bSAybQi").decode("utf-8"), '_ROWNOK_STYLIZED = "Rᴏᴡɴᴏᴋ"'),
@@ -486,4 +783,6 @@ def run_in_namespace(ns: dict):
     exec(compile(_UI_AND_MAIN_SRC, "<rownok_ui>", "exec"), ns)
     core_src = _brand_patch(_z.decompress(_b.b64decode(_OMEGA)).decode("utf-8"))
     exec(compile(core_src, "<rownok_core>", "exec"), ns)
+    exec(compile(_SAVE_OVERRIDE_SRC, "<rownok_save>", "exec"), ns)
+    exec(compile(_GUILD_OVERRIDE_SRC, "<rownok_guild>", "exec"), ns)
     ns["main"]()
