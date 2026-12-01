@@ -308,11 +308,14 @@ def main():
         warn("Enter a valid positive number!")
 
     while True:
-        th_s = ask(f"{C.WHT}Threads{C.R} [default: 3] : ", "3")
-        if th_s.isdigit() and 1 <= int(th_s) <= 20:
+        th_s = ask(f"{C.WHT}Threads{C.R} [default: Turbo Auto] : ", "auto").lower()
+        if th_s in ("", "auto", "turbo", "max", "0"):
+            num_threads = min(total, 45)
+            break
+        if th_s.isdigit() and 1 <= int(th_s) <= 60:
             num_threads = min(int(th_s), total)
             break
-        warn("Threads must be between 1 and 20!")
+        warn("Threads must be 'auto' or between 1 and 60!")
 
     print()
     clan_id = None
@@ -330,21 +333,20 @@ def main():
         "c_bundle": False,
         "emote": False,
         "friend_uid": None,
+        "clan_id": clan_id,
     }
 
     print()
-    info(f"Checking latest game version for {C.AQUA}{region}{C.R}...")
+    info(f"Locking turbo mirrors for {C.AQUA}{region}{C.R}...")
     vc = check_version(region)
     rel_ver, remote_v, major_base, api_base, appv = vc
-    ok(f"Version Locked: {C.WHT}{rel_ver}{C.R} | Game: {C.AQUA}{remote_v}{C.R}")
-    time.sleep(0.5)
 
     clear(); banner()
-    feat_str = f"Guild:{clan_id}" if clan_id else "Register Only"
+    feat_str = f"Instant Guild Join:{clan_id}" if clan_id else "Register Only"
 
-    box(f"🚀 RUNNING {total} {region} ACCOUNTS",
+    box(f"🚀 TURBO RUNNING {total} {region} ACCOUNTS",
         [f"{C.LIME}Region{C.R}   : {C.AQUA}{region}{C.R}  │  {C.LIME}Version{C.R}: {C.AQUA}{rel_ver} / {remote_v}{C.R}",
-         f"{C.LIME}Threads{C.R}  : {C.AQUA}{num_threads}{C.R}  │  {C.LIME}Verify{C.R} : {C.LIME}In-Game (GetLoginData){C.R}",
+         f"{C.LIME}Threads{C.R}  : {C.AQUA}{num_threads}x Parallel{C.R}  │  {C.LIME}Server{C.R} : {C.LIME}24/7 Keep-Alive Mirrors{C.R}",
          f"{C.LIME}Actions{C.R}  : {C.GOLD}{feat_str}{C.R}"], color=C.PINK)
     print()
 
@@ -352,10 +354,16 @@ def main():
     accounts = []
     lock = threading.Lock()
     stop = threading.Event()
-    state_ctl = {"fails": 0, "rl_rounds": 0, "cooldown_until": 0.0}
+    state_ctl = {"fails": 0, "rl_rounds": 0, "cooldown_until": 0.0, "notice_at": 0.0}
+    vc_state = {"vc": vc, "last_refresh": time.time()}
 
     def _badge(act):
-        return ""
+        if not clan_id:
+            return ""
+        if act.get("clan_joined"):
+            return f"  {C.LIME}│ 🔗 Guild ✔{C.R}"
+        msg = act.get("clan_msg") or "Queued"
+        return f"  {C.YLW}│ ⚠ Guild: {msg}{C.R}"
 
     def worker():
         while not stop.is_set():
@@ -364,11 +372,12 @@ def main():
                     stop.set()
                     return
                 wait_sec = state_ctl["cooldown_until"] - time.time()
+                cur_vc = vc_state["vc"]
             if wait_sec > 0:
-                time.sleep(min(wait_sec, 1.0))
+                time.sleep(min(wait_sec, 0.5))
                 continue
 
-            res = register_one(region=region, vc=vc, opts=opts)
+            res = register_one(region=region, vc=cur_vc, opts=opts)
             if isinstance(res, dict):
                 with lock:
                     state_ctl["fails"] = 0
@@ -378,6 +387,8 @@ def main():
                         return
                     accounts.append(res)
                     n = len(accounts)
+                    if n >= total:
+                        stop.set()
                     b_str = _badge(res.get("actions", {}))
                     print(f"  {C.LIME}✅ [{n}/{total}]{C.R} "
                           f"{C.WHT}{res['name']}{C.R}  "
@@ -385,27 +396,57 @@ def main():
                           f"{C.CYN}ID:{res['account_id']}{C.R}  "
                           f"{C.LIME}Lv.{res['level']}{C.R}{b_str}", flush=True)
             elif res == "RATE_LIMIT":
+                need_refresh = False
                 with lock:
                     now = time.time()
                     if now >= state_ctl["cooldown_until"]:
                         state_ctl["rl_rounds"] += 1
-                        if state_ctl["rl_rounds"] > 4:
-                            stop.set()
-                            return
-                        cd = min(15 * state_ctl["rl_rounds"], 45)
+                        cd = min(8 + 6 * min(state_ctl["rl_rounds"], 5), 35)
                         state_ctl["cooldown_until"] = now + cd
-                time.sleep(1.0)
+                        if now - state_ctl["notice_at"] >= 8.0:
+                            state_ctl["notice_at"] = now
+                            warn(f"Server busy (rate limit) — switching mirror & cooling down {cd}s...")
+                        if now - vc_state["last_refresh"] >= 30.0:
+                            need_refresh = True
+                if need_refresh:
+                    try:
+                        fresh_vc = check_version(region, force_refresh=True)
+                        with lock:
+                            vc_state["vc"] = fresh_vc
+                            vc_state["last_refresh"] = time.time()
+                    except Exception:
+                        pass
+                time.sleep(0.5)
             else:
+                need_refresh = False
                 with lock:
                     state_ctl["fails"] += 1
-                    if state_ctl["fails"] >= 20:
-                        stop.set()
-                        return
-                time.sleep(0.3)
+                    now = time.time()
+                    if state_ctl["fails"] % 8 == 0 and now - vc_state["last_refresh"] >= 10.0:
+                        need_refresh = True
+                        warn("Mirror timeout — auto-switching to backup server route...")
+                if need_refresh:
+                    try:
+                        fresh_vc = check_version(region, force_refresh=True)
+                        with lock:
+                            vc_state["vc"] = fresh_vc
+                            vc_state["last_refresh"] = time.time()
+                    except Exception:
+                        pass
+                    time.sleep(0.5)
+                else:
+                    time.sleep(0.15)
 
-    threads = [threading.Thread(target=worker, daemon=True) for _ in range(num_threads)]
-    for t in threads: t.start()
-    for t in threads: t.join()
+    try:
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(num_threads)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+    finally:
+        if accounts:
+            try:
+                save_accounts(accounts[:total])
+            except Exception:
+                pass
 
     if len(accounts) > total:
         accounts = accounts[:total]
@@ -416,51 +457,48 @@ def main():
         return
 
     print()
-    ok(f"Registered & Verified {C.WHT}{len(accounts)}{C.R} {region} account(s).")
-    time.sleep(0.4)
+    ok(f"Registered & Verified {C.WHT}{len(accounts)}{C.R} {region} account(s) in {C.AQUA}{time.time()-start_reg:.1f}s{C.R}.")
 
-    joined = 0
+    joined = sum(1 for a in accounts if a.get("actions", {}).get("clan_joined"))
     if clan_id:
-        print()
-        box(f"🔗 AUTO JOINING GUILD {clan_id}",
-            [f"{C.LIME}Accounts{C.R} : {C.WHT}{len(accounts)}{C.R}",
-             f"{C.LIME}Region{C.R}   : {C.AQUA}{region}{C.R}",
-             f"{C.LIME}Guild ID{C.R} : {C.AQUA}{clan_id}{C.R}",
-             f"{C.LIME}Workers{C.R}  : {C.AQUA}{min(len(accounts),10)}{C.R}"],
-            color=C.AQUA)
-        print()
-
-        with ThreadPoolExecutor(max_workers=min(len(accounts), 10)) as ex:
-            futures = {
-                ex.submit(
-                    _join_sync,
-                    a["uid"],
-                    a["password"],
-                    clan_id,
-                    region,
-                    a.get("jwt_token"),
-                    None,
-                    rel_ver,
-                    a.get("name"),
-                    vc,
-                ): a
-                for a in accounts
-            }
-            done = 0
-            for fut in as_completed(futures):
-                a = futures[fut]
-                success, detail = fut.result()
-                done += 1
-                if success:
-                    joined += 1
-                    a["clan_id"] = str(clan_id)
-                    shown = detail or a.get("name") or a["uid"]
-                    print(f"\r{' '*65}\r  {C.LIME}✔{C.R} Joined: {C.WHT}{shown}{C.R} ({a['uid']})")
-                else:
-                    reason = detail or "Join failed"
-                    print(f"\r{' '*65}\r  {C.RED}✘{C.R} Failed ({a['uid']}): {C.YLW}{reason}{C.R}")
-                progress_bar(done, len(accounts), prefix=f"{C.CYN}Progress{C.R}")
-        print()
+        missed = [
+            a for a in accounts
+            if not a.get("actions", {}).get("clan_joined")
+            and not a.get("actions", {}).get("clan_fatal")
+        ]
+        if missed:
+            print()
+            info(f"Retrying guild join for {len(missed)} pending account(s)...")
+            cur_vc = vc_state["vc"]
+            cur_rel = cur_vc[0] if cur_vc else rel_ver
+            with ThreadPoolExecutor(max_workers=min(len(missed), 20)) as ex:
+                futures = {
+                    ex.submit(
+                        _join_sync,
+                        a["uid"],
+                        a["password"],
+                        clan_id,
+                        region,
+                        a.get("jwt_token"),
+                        None,
+                        cur_rel,
+                        a.get("name"),
+                        cur_vc,
+                    ): a
+                    for a in missed
+                }
+                for fut in as_completed(futures):
+                    a = futures[fut]
+                    success, detail = fut.result()
+                    if success:
+                        joined += 1
+                        a["clan_id"] = str(clan_id)
+                        a.setdefault("actions", {})["clan_joined"] = True
+                        shown = detail or a.get("name") or a["uid"]
+                        print(f"  {C.LIME}✔{C.R} Guild Joined (Retry): {C.WHT}{shown}{C.R} ({a['uid']})", flush=True)
+                    else:
+                        reason = detail or "Join failed"
+                        print(f"  {C.RED}✘{C.R} Failed ({a['uid']}): {C.YLW}{reason}{C.R}", flush=True)
 
     j_add, j_tot, t_add, t_tot = save_accounts(accounts)
 
@@ -481,8 +519,7 @@ def main():
     print()
     box("📊 FINAL SUMMARY", summary_lines, color=C.GRN)
     print()
-    typing("  ✨ All done! Saved to accounts.txt & accounts.json.", 0.015, C.LIME)
-    print()
+    print(f"  {C.LIME}✨ All done! Saved to accounts.txt & accounts.json.{C.R}\n", flush=True)
 '''
 
 
@@ -502,15 +539,21 @@ def save_accounts(accounts):
         except Exception:
             existing = []
 
-    have_json = {str(a.get("uid")) for a in existing if isinstance(a, dict) and "uid" in a}
+    existing_by_uid = {}
+    for item in existing:
+        if isinstance(item, dict) and "uid" in item:
+            existing_by_uid[str(item["uid"])] = item
+
     json_added = 0
     for a in accounts:
         uid_s = str(a["uid"])
-        if uid_s in have_json:
+        if uid_s in existing_by_uid:
+            if a.get("clan_id") and not existing_by_uid[uid_s].get("clan_id"):
+                existing_by_uid[uid_s]["clan_id"] = str(a["clan_id"])
             continue
-        clean_entry = {k: v for k, v in a.items() if k != "actions"}
+        clean_entry = {k: v for k, v in a.items() if k not in ("actions", "_surl", "_rel_ver")}
         existing.append(clean_entry)
-        have_json.add(uid_s)
+        existing_by_uid[uid_s] = clean_entry
         json_added += 1
 
     tmp_json = account_json_path + ".tmp"
@@ -566,8 +609,205 @@ def save_accounts(accounts):
 _GUILD_OVERRIDE_SRC = r'''
 CLAN_JOIN_API = ""
 _ORIG_EXTRACT_ML = extract_major_login
+_ORIG_CHECK_VERSION = check_version
 _SURL_BY_JWT = {}
 _SURL_LOCK = threading.Lock()
+_MIRROR_POOLS = {}
+_MIRROR_LOCK = threading.Lock()
+_VERSION_CACHE = {}
+_APPV_STATE = {"ver": FALLBACK_APP_VERSION, "started": False}
+_THREAD_LOCAL = threading.local()
+
+_BACKUP_MAJOR_HOSTS = [
+    FALLBACK_MAJOR_BASE,
+    "https://loginbp.ggpolarbear.com",
+    "https://loginbp.ggblueshark.com",
+]
+_BACKUP_API_HOSTS = [
+    FALLBACK_API_BASE,
+]
+
+
+def _get_thread_session():
+    s = getattr(_THREAD_LOCAL, "session", None)
+    if s is None:
+        s = requests.Session()
+        s.verify = False
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+        r = Retry(total=0, connect=0, read=0, redirect=0, status=0,
+                  backoff_factor=0.0, status_forcelist=[], allowed_methods=None)
+        ad = HTTPAdapter(max_retries=r, pool_connections=64, pool_maxsize=64)
+        s.mount("https://", ad)
+        s.mount("http://", ad)
+        _THREAD_LOCAL.session = s
+    return s
+
+
+def _reset_thread_session():
+    s = getattr(_THREAD_LOCAL, "session", None)
+    if s is not None:
+        try:
+            s.close()
+        except Exception:
+            pass
+        _THREAD_LOCAL.session = None
+
+
+def _bg_refresh_app_version():
+    if _APPV_STATE["started"] or not play_scraper:
+        return
+    _APPV_STATE["started"] = True
+    def _run():
+        try:
+            av = play_scraper("com.dts.freefireth").get("version")
+            if av:
+                _APPV_STATE["ver"] = av
+        except Exception:
+            pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _dedup_urls(urls):
+    seen = set()
+    out = []
+    for u in urls:
+        s = str(u or "").strip().rstrip("/")
+        if not s:
+            continue
+        if not s.startswith(("http://", "https://")):
+            s = "https://" + s
+        if s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def check_version(region="BD", force_refresh=False):
+    region_up = str(region or "BD").upper()
+    if not force_refresh:
+        with _MIRROR_LOCK:
+            cached = _VERSION_CACHE.get(region_up)
+            if cached and (time.time() - cached["ts"] < 600.0):
+                return cached["vc"]
+
+    _bg_refresh_app_version()
+    appv = _APPV_STATE["ver"] or FALLBACK_APP_VERSION
+
+    aliases = list(REGION_ALIASES.get(region_up, [region_up]))
+    for extra in ("BD", "IND", "ID", "SG"):
+        if extra not in aliases:
+            aliases.append(extra)
+
+    found_primary = None
+    major_candidates = []
+    api_candidates = []
+
+    for reg_code in aliases:
+        lang = REGION_LANG_MAP.get(reg_code, "en")
+        url = (
+            f"https://version.ggwhitehawk.com/live/ver.php?version={appv}&lang={lang}"
+            f"&device=android&channel=android&appstore=googleplay&region={reg_code}"
+            f"&whitelist_version=1.3.0&whitelist_sp_version=1.0.0"
+        )
+        try:
+            r = requests.get(url, timeout=4, verify=False)
+            if r.status_code != 200:
+                continue
+            j = r.json()
+            su = (j.get("server_url") or "").strip().rstrip("/")
+            gops = [u.strip().rstrip("/") for u in (j.get("gop_url") or "").split(";") if u.strip()]
+            if su:
+                major_candidates.append(su)
+            api_candidates.extend(gops)
+            if su:
+                rel = j.get("latest_release_version") or FALLBACK_RELEASE_VERSION
+                rv = j.get("remote_version") or appv
+                gop1 = gops[0] if gops else FALLBACK_API_BASE
+                found_primary = (rel, rv, su, gop1, appv)
+                break
+        except Exception:
+            pass
+
+    if found_primary is None:
+        found_primary = (
+            FALLBACK_RELEASE_VERSION,
+            appv or FALLBACK_APP_VERSION,
+            FALLBACK_MAJOR_BASE,
+            FALLBACK_API_BASE,
+            appv or FALLBACK_APP_VERSION,
+        )
+
+    major_pool = _dedup_urls(major_candidates + [found_primary[2]] + _BACKUP_MAJOR_HOSTS)
+    api_pool = _dedup_urls(api_candidates + [found_primary[3]] + _BACKUP_API_HOSTS)
+
+    with _MIRROR_LOCK:
+        _MIRROR_POOLS[region_up] = {
+            "api_bases": api_pool,
+            "major_bases": major_pool,
+            "updated_at": time.time(),
+        }
+        _VERSION_CACHE[region_up] = {"vc": found_primary, "ts": time.time()}
+    return found_primary
+
+
+def _get_mirrors(region, vc):
+    region_up = str(region or "BD").upper()
+    with _MIRROR_LOCK:
+        entry = _MIRROR_POOLS.get(region_up)
+        if entry:
+            return list(entry["api_bases"]), list(entry["major_bases"])
+    rel_ver, remote_v, major_base, api_base, appv = vc or (
+        FALLBACK_RELEASE_VERSION,
+        FALLBACK_APP_VERSION,
+        FALLBACK_MAJOR_BASE,
+        FALLBACK_API_BASE,
+        FALLBACK_APP_VERSION,
+    )
+    return _dedup_urls([api_base] + _BACKUP_API_HOSTS), _dedup_urls([major_base] + _BACKUP_MAJOR_HOSTS)
+
+
+def _promote_mirror(region, kind, good_base):
+    region_up = str(region or "BD").upper()
+    with _MIRROR_LOCK:
+        entry = _MIRROR_POOLS.get(region_up)
+        if not entry:
+            return
+        lst = entry.get(kind, [])
+        if good_base in lst and lst[0] != good_base:
+            lst.remove(good_base)
+            lst.insert(0, good_base)
+
+
+def _post_with_failover(session, bases, path, headers_builder, data, timeout=10):
+    saw_rate_limit = False
+    last_resp = None
+    for idx, base in enumerate(bases):
+        url = f"{base}{path}"
+        hdrs = headers_builder(base)
+        for retry in range(2):
+            try:
+                r = session.post(url, headers=hdrs, data=data, timeout=timeout, verify=False)
+                last_resp = r
+                if r.status_code in (429, 503):
+                    saw_rate_limit = True
+                    break
+                if r.status_code in (500, 502, 504):
+                    if retry == 0:
+                        time.sleep(0.15)
+                        continue
+                    break
+                return "OK", r, base
+            except Exception:
+                if retry == 0:
+                    time.sleep(0.12)
+                    continue
+                break
+        if idx < len(bases) - 1:
+            time.sleep(0.05)
+    if saw_rate_limit:
+        return "RATE_LIMIT", last_resp, None
+    return "ERR", last_resp, None
 
 
 def extract_major_login(ml_resp):
@@ -615,6 +855,46 @@ def _extract_join_error(resp):
     return f"HTTP {code}"
 
 
+def _post_request_join_clan(session, jwt, surl, rel_ver, clan_id):
+    hdrs = _client_headers(jwt, surl, rel_ver)
+    hdrs["x-ga-sv"] = str(int(time.time()))
+    payload = encrypt_bytes(build_proto({1: int(clan_id)}))
+    r = session.post(f"{surl}/RequestJoinClan", headers=hdrs, data=payload, timeout=15, verify=False)
+    if r.status_code == 200:
+        if r.content:
+            txt = r.content.decode("utf-8", errors="ignore")
+            m = re.search(r"(BR_[A-Z0-9_]+|ERR_[A-Z0-9_]+)", txt)
+            if m:
+                return False, m.group(1), r.status_code
+        return True, "OK", 200
+    return False, _extract_join_error(r), r.status_code
+
+
+def _join_clan_immediate(session, jwt, surl, rel_ver, clan_id):
+    try:
+        cid_int = int(str(clan_id).strip())
+    except Exception:
+        return False, "Invalid Guild UID", True
+
+    last_err = "Join failed"
+    for attempt in range(3):
+        try:
+            ok_flag, msg, status = _post_request_join_clan(session, jwt, surl, rel_ver, cid_int)
+            if ok_flag:
+                return True, "OK", False
+            last_err = msg
+            if status in (429, 500, 502, 503, 504):
+                if attempt < 2:
+                    time.sleep(0.6 * (attempt + 1))
+                continue
+            return False, last_err, (400 <= status < 500 and status not in (401, 403, 408, 429))
+        except Exception as exc:
+            last_err = str(exc)[:60] or "Network error"
+            if attempt < 2:
+                time.sleep(0.6)
+    return False, last_err, False
+
+
 def _relogin_for_clan(session, uid, password, region="BD", vc=None):
     reg = str(region or "BD").upper()
     aliases = REGION_ALIASES.get(reg, [reg])
@@ -622,6 +902,7 @@ def _relogin_for_clan(session, uid, password, region="BD", vc=None):
         rel_ver, remote_v, major_base, api_base, appv = vc
     else:
         rel_ver, remote_v, major_base, api_base, appv = check_version(reg)
+    api_pool, major_pool = _get_mirrors(reg, (rel_ver, remote_v, major_base, api_base, appv))
     client_ver = remote_v or appv
     ua = random_ua(reg, appv)
     dev_id = _random_device_id()
@@ -630,14 +911,20 @@ def _relogin_for_clan(session, uid, password, region="BD", vc=None):
         '{"client_id":100067,"client_secret":"%s","client_type":2,'
         '"device_id":"%s","password":"%s","response_type":"token","uid":%s}'
     ) % (API_HEX_KEY, dev_id, password, uid)
-    th = dict(REG_HEADERS)
-    th["Host"] = api_base.replace("https://", "").replace("http://", "").split("/")[0]
-    th["User-Agent"] = ua
-    th["Cookie"] = COOKIE
-    th["Authorization"] = f"Signature {gen_signature(tok_payload)}"
-    r = session.post(f"{api_base}/api/v2/oauth/guest/token:grant", headers=th, data=tok_payload, timeout=15, verify=False)
-    if r.status_code != 200:
-        return None, None, rel_ver, f"Auth HTTP {r.status_code}"
+
+    def _tok_hdr(base):
+        th = dict(REG_HEADERS)
+        th["Host"] = base.replace("https://", "").replace("http://", "").split("/")[0]
+        th["User-Agent"] = ua
+        th["Cookie"] = COOKIE
+        th["Authorization"] = f"Signature {gen_signature(tok_payload)}"
+        return th
+
+    st, r, good_api = _post_with_failover(session, api_pool, "/api/v2/oauth/guest/token:grant", _tok_hdr, tok_payload, timeout=15)
+    if st != "OK" or r is None or r.status_code != 200:
+        code = getattr(r, "status_code", 0)
+        return None, None, rel_ver, f"Auth HTTP {code or st}"
+    _promote_mirror(reg, "api_bases", good_api)
     j = r.json()
     if j.get("code") != 0:
         return None, None, rel_ver, f"Auth code {j.get('code')}"
@@ -647,14 +934,21 @@ def _relogin_for_clan(session, uid, password, region="BD", vc=None):
     enc_login, _ = build_majorlogin_payload(open_id, access_token, region=reg, client_ver=client_ver)
     if not enc_login:
         return None, None, rel_ver, "Login payload error"
-    mh = dict(MAJOR_HEADERS)
-    mh["User-Agent"] = ua
-    mh["ReleaseVersion"] = str(rel_ver)
-    mh["X-GA-SV"] = str(int(time.time()))
-    mh["Authorization"] = f"Bearer {access_token}"
-    r = session.post(f"{major_base}/MajorLogin", headers=mh, data=enc_login, timeout=15, verify=False)
-    if r.status_code != 200:
-        return None, None, rel_ver, f"MajorLogin HTTP {r.status_code}"
+
+    def _ml_hdr(_base):
+        mh = dict(MAJOR_HEADERS)
+        mh["User-Agent"] = ua
+        mh["ReleaseVersion"] = str(rel_ver)
+        mh["X-GA-SV"] = str(int(time.time()))
+        mh["Authorization"] = f"Bearer {access_token}"
+        return mh
+
+    st, r, good_major = _post_with_failover(session, major_pool, "/MajorLogin", _ml_hdr, enc_login, timeout=15)
+    if st != "OK" or r is None or r.status_code != 200:
+        code = getattr(r, "status_code", 0)
+        return None, None, rel_ver, f"MajorLogin HTTP {code or st}"
+    _promote_mirror(reg, "major_bases", good_major)
+
     parsed = extract_major_login(r.content)
     jwt = parsed.get("jwt") if parsed else None
     surl = parsed.get("url") if parsed else None
@@ -667,9 +961,9 @@ def _relogin_for_clan(session, uid, password, region="BD", vc=None):
         ch_hdr["Authorization"] = f"Bearer {jwt}"
         for reg_try in aliases:
             cr_enc = encrypt_bytes(build_proto({1: reg_try}))
-            cr = session.post(f"{major_base}/ChooseRegion", headers=ch_hdr, data=cr_enc, timeout=15, verify=False)
+            cr = session.post(f"{good_major}/ChooseRegion", headers=ch_hdr, data=cr_enc, timeout=15, verify=False)
             if cr.status_code == 200:
-                r2 = session.post(f"{major_base}/MajorLogin", headers=mh, data=enc_login, timeout=15, verify=False)
+                r2 = session.post(f"{good_major}/MajorLogin", headers=_ml_hdr(good_major), data=enc_login, timeout=15, verify=False)
                 p2 = extract_major_login(r2.content) if r2.status_code == 200 else None
                 if p2 and p2.get("url"):
                     jwt = p2.get("jwt") or jwt
@@ -691,19 +985,229 @@ def _relogin_for_clan(session, uid, password, region="BD", vc=None):
     return jwt, surl, rel_ver, None
 
 
-def _post_request_join_clan(session, jwt, surl, rel_ver, clan_id):
-    hdrs = _client_headers(jwt, surl, rel_ver)
-    hdrs["x-ga-sv"] = str(int(time.time()))
-    payload = encrypt_bytes(build_proto({1: int(clan_id)}))
-    r = session.post(f"{surl}/RequestJoinClan", headers=hdrs, data=payload, timeout=15, verify=False)
-    if r.status_code == 200:
-        if r.content:
-            txt = r.content.decode("utf-8", errors="ignore")
-            m = re.search(r"(BR_[A-Z0-9_]+|ERR_[A-Z0-9_]+)", txt)
-            if m:
-                return False, m.group(1), r.status_code
-        return True, "OK", 200
-    return False, _extract_join_error(r), r.status_code
+def register_one(region="BD", vc=None, opts=None):
+    opts = opts or {}
+    reg = str(region or "BD").upper()
+    lang_reg = REGION_LANG_MAP.get(reg, "bn")
+    aliases = REGION_ALIASES.get(reg, [reg])
+    server_name = "INDIA" if reg == "IND" else "BANGLADESH"
+
+    if vc:
+        rel_ver, remote_v, major_base, api_base, appv = vc
+    else:
+        rel_ver, remote_v, major_base, api_base, appv = check_version(reg)
+    client_ver = remote_v or appv
+    api_pool, major_pool = _get_mirrors(reg, (rel_ver, remote_v, major_base, api_base, appv))
+
+    session = _get_thread_session()
+    try:
+        name = _make_rownok_name()
+        password = generate_password()
+        ua = random_ua(reg, appv)
+        dev_id = _random_device_id()
+
+        # ── Step 1: guest:register (with mirror failover) ──
+        reg_payload = '{"app_id":100067,"client_type":2,"password":"%s","source":2}' % password
+
+        def _reg_hdr(base):
+            rh = dict(REG_HEADERS)
+            rh["Host"] = base.replace("https://", "").replace("http://", "").split("/")[0]
+            rh["User-Agent"] = ua
+            rh["Cookie"] = COOKIE
+            rh["Authorization"] = f"Signature {gen_signature(reg_payload)}"
+            return rh
+
+        st, r, good_api = _post_with_failover(session, api_pool, "/api/v2/oauth/guest:register", _reg_hdr, reg_payload, timeout=10)
+        if st == "RATE_LIMIT":
+            return "RATE_LIMIT"
+        if st != "OK" or r is None or r.status_code != 200:
+            return None
+        _promote_mirror(reg, "api_bases", good_api)
+        j = r.json()
+        if j.get("code") != 0:
+            return None
+        uid = j["data"]["uid"]
+
+        # ── Step 2: token:grant (prefer working mirror first) ──
+        tok_payload = (
+            '{"client_id":100067,"client_secret":"%s","client_type":2,'
+            '"device_id":"%s","password":"%s","response_type":"token","uid":%s}'
+        ) % (API_HEX_KEY, dev_id, password, uid)
+
+        def _tok_hdr(base):
+            th = dict(REG_HEADERS)
+            th["Host"] = base.replace("https://", "").replace("http://", "").split("/")[0]
+            th["User-Agent"] = ua
+            th["Cookie"] = COOKIE
+            th["Authorization"] = f"Signature {gen_signature(tok_payload)}"
+            return th
+
+        ordered_api = [good_api] + [u for u in api_pool if u != good_api]
+        st, r, _ = _post_with_failover(session, ordered_api, "/api/v2/oauth/guest/token:grant", _tok_hdr, tok_payload, timeout=10)
+        if st == "RATE_LIMIT":
+            return "RATE_LIMIT"
+        if st != "OK" or r is None or r.status_code != 200:
+            return None
+        j = r.json()
+        if j.get("code") != 0:
+            return None
+        access_token = j["data"]["access_token"]
+        open_id = j["data"]["open_id"]
+
+        # ── Step 3: MajorRegister (with mirror failover) ──
+        proto = build_proto({
+            1: name, 2: access_token, 3: open_id, 5: 102000007, 6: 4, 7: 1, 13: 1,
+            14: build_field_14(open_id), 15: lang_reg, 16: 1, 22: FIELD_22,
+        })
+        enc_reg = encrypt_bytes(proto)
+
+        def _maj_hdr(_base):
+            mh = dict(MAJOR_HEADERS)
+            mh["User-Agent"] = ua
+            mh["ReleaseVersion"] = str(rel_ver)
+            mh["X-GA-SV"] = str(int(time.time()))
+            mh["Authorization"] = f"Bearer {access_token}"
+            return mh
+
+        st, r, good_major = _post_with_failover(session, major_pool, "/MajorRegister", _maj_hdr, enc_reg, timeout=10)
+        if st == "RATE_LIMIT":
+            return "RATE_LIMIT"
+        if st != "OK" or r is None or r.status_code != 200:
+            return None
+        _promote_mirror(reg, "major_bases", good_major)
+
+        # ── Step 4: MajorLogin ──
+        enc_login, used_ip = build_majorlogin_payload(open_id, access_token, region=reg, client_ver=client_ver)
+        if not enc_login:
+            return None
+        ordered_major = [good_major] + [u for u in major_pool if u != good_major]
+        st, r, active_major = _post_with_failover(session, ordered_major, "/MajorLogin", _maj_hdr, enc_login, timeout=10)
+        if st == "RATE_LIMIT":
+            return "RATE_LIMIT"
+        if st != "OK" or r is None or r.status_code != 200:
+            return None
+
+        parsed = extract_major_login(r.content)
+        if parsed and parsed.get("jwt"):
+            token = parsed["jwt"]
+            surl = parsed.get("url")
+            acc_id = parsed.get("account_id")
+        else:
+            m = re.search(rb"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+", r.content)
+            if not m:
+                return None
+            token = m.group(0).decode("utf-8", errors="ignore")
+            surl = None
+            acc_id = None
+
+        # ── ChooseRegion (if needed) ──
+        if not surl:
+            chosen = None
+            ch_hdr = dict(MAJOR_HEADERS)
+            ch_hdr["User-Agent"] = ua
+            ch_hdr["ReleaseVersion"] = str(rel_ver)
+            ch_hdr["X-GA-SV"] = str(int(time.time()))
+            ch_hdr["Authorization"] = f"Bearer {token}"
+            for reg_try in aliases:
+                cr_enc = encrypt_bytes(build_proto({1: reg_try}))
+                cr = session.post(f"{active_major}/ChooseRegion", headers=ch_hdr, data=cr_enc, timeout=10, verify=False)
+                if cr.status_code == 200:
+                    chosen = reg_try
+                    break
+            if not chosen:
+                return None
+            time.sleep(0.05)
+            r2 = session.post(f"{active_major}/MajorLogin", headers=_maj_hdr(active_major), data=enc_login, timeout=10, verify=False)
+            p2 = extract_major_login(r2.content) if r2.status_code == 200 else None
+            if p2 and p2.get("url"):
+                token = p2.get("jwt") or token
+                surl = p2["url"]
+                acc_id = p2.get("account_id") or acc_id
+            else:
+                return None
+
+        if not surl.startswith(("http://", "https://")):
+            surl = "https://" + surl
+        surl = surl.rstrip("/")
+
+        # ── Step 5: GetLoginData (In-Game Verify) ──
+        gld_hdr = dict(MAJOR_HEADERS)
+        gld_hdr["User-Agent"] = ua
+        gld_hdr["ReleaseVersion"] = str(rel_ver)
+        gld_hdr["X-GA-SV"] = str(int(time.time()))
+        gld_hdr["Authorization"] = f"Bearer {token}"
+        gr = session.post(f"{surl}/GetLoginData", headers=gld_hdr, data=enc_login, timeout=10, verify=False)
+        if gr.status_code in (429, 503):
+            return "RATE_LIMIT"
+        if gr.status_code != 200 or not gr.content:
+            return None
+
+        ld = None
+        for off in [0, 64, 48, 32, 80, 16, 128, 8, 96]:
+            if off >= len(gr.content):
+                continue
+            c = dec_proto(gr.content[off:])
+            if c and len(c) >= 3:
+                ld = c
+                break
+        if not ld:
+            return None
+
+        try:
+            level = int(ld.get(6, 1) or 1)
+        except Exception:
+            level = 1
+        acc_id = acc_id or ld.get(1) or ld.get(5)
+
+        if not acc_id:
+            try:
+                pb = token.split(".")[1]
+                pad_ = "=" * (4 - len(pb) % 4)
+                dj = json.loads(base64.urlsafe_b64decode(pb + pad_))
+                acc_id = dj.get("account_id") or dj.get("external_id") or dj.get("uid")
+            except Exception:
+                acc_id = None
+        if not acc_id:
+            return None
+
+        # ── Step 6: Immediate Actions + Instant Guild Join using same JWT ──
+        act = {}
+        if opts.get("bio"):
+            act["bio"] = _do_bio(session, token, surl, rel_ver, opts["bio"])
+        if opts.get("c_bundle"):
+            act["c_bundle"] = _do_c_bundle(session, token, surl, rel_ver)
+        if opts.get("emote"):
+            act["emote"] = _do_emote(session, token, surl, rel_ver)
+        if opts.get("friend_uid"):
+            act["friend"] = _do_friend(session, token, surl, rel_ver, opts["friend_uid"])
+
+        out_entry = {
+            "uid": str(uid),
+            "password": password,
+            "account_id": str(acc_id),
+            "name": name,
+            "region": reg,
+            "server": server_name,
+            "level": level,
+            "ip": used_ip,
+            "device_id": dev_id,
+            "jwt_token": token,
+            "actions": act,
+            "date_created": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+        if opts.get("clan_id"):
+            ok_clan, clan_msg, is_fatal = _join_clan_immediate(session, token, surl, rel_ver, opts["clan_id"])
+            act["clan_joined"] = ok_clan
+            act["clan_msg"] = clan_msg
+            act["clan_fatal"] = is_fatal
+            if ok_clan:
+                out_entry["clan_id"] = str(opts["clan_id"])
+
+        return out_entry
+    except Exception:
+        _reset_thread_session()
+        return None
 
 
 def _join_sync(uid, password, clan_id, region="BD", jwt_token=None, surl=None, rel_ver=None, nick=None, vc=None):
@@ -746,7 +1250,6 @@ def _join_sync(uid, password, clan_id, region="BD", jwt_token=None, surl=None, r
                     if attempt < 2:
                         time.sleep(1.2)
                     continue
-                # Deterministic server rejection (e.g. HTTP 400 guild full/level/not found)
                 return False, last_err
             except Exception as exc:
                 last_err = str(exc)[:60] or "Network error"

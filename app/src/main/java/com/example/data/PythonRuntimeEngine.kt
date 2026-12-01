@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.os.PowerManager
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -28,6 +29,28 @@ class PythonRuntimeEngine(private val context: Context) {
 
   @Volatile private var bridgeModule: PyObject? = null
   @Volatile private var isRunningFlag = false
+  @Volatile private var wakeLock: PowerManager.WakeLock? = null
+
+  private fun acquireWakeLock() {
+    try {
+      if (wakeLock == null) {
+        val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RSRownokGen::EngineWakeLock")
+          ?.apply { setReferenceCounted(false) }
+      }
+      if (wakeLock?.isHeld != true) {
+        wakeLock?.acquire(4L * 60L * 60L * 1000L)
+      }
+    } catch (_: Exception) {}
+  }
+
+  private fun releaseWakeLock() {
+    try {
+      if (wakeLock?.isHeld == true) {
+        wakeLock?.release()
+      }
+    } catch (_: Exception) {}
+  }
 
   suspend fun ensureInitialized(): Result<Unit> =
     withContext(Dispatchers.IO) {
@@ -95,10 +118,12 @@ class PythonRuntimeEngine(private val context: Context) {
   ) {
     if (isRunningFlag) return
     isRunningFlag = true
+    acquireWakeLock()
     scope.launch {
       val initRes = ensureInitialized()
       if (initRes.isFailure) {
         isRunningFlag = false
+        releaseWakeLock()
         listener.onOutput(
           "\u001B[91m[ERROR] Python runtime init failed: ${initRes.exceptionOrNull()?.message}\u001B[0m\n",
           true,
@@ -127,6 +152,7 @@ class PythonRuntimeEngine(private val context: Context) {
           @Suppress("unused")
           fun onFinished(exitCode: Int) {
             isRunningFlag = false
+            releaseWakeLock()
             listener.onFinished(exitCode)
           }
         }
@@ -135,6 +161,7 @@ class PythonRuntimeEngine(private val context: Context) {
         block(pyCallback)
       } catch (e: Exception) {
         isRunningFlag = false
+        releaseWakeLock()
         listener.onOutput("\u001B[91m[ERROR] ${e.localizedMessage}\u001B[0m\n", true)
         listener.onFinished(1)
       }
@@ -154,6 +181,7 @@ class PythonRuntimeEngine(private val context: Context) {
       try {
         bridgeModule?.callAttr("stop_execution")
       } catch (_: Exception) {}
+      releaseWakeLock()
     }
   }
 }

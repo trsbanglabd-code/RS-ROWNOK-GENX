@@ -46,7 +46,7 @@ data class QuickPresetConfig(
   val autoFillOnStart: Boolean = false,
   val regionChoice: String = "1",
   val accountCount: String = "4",
-  val threads: String = "3",
+  val threads: String = "auto",
   val guildUid: String = "",
 )
 

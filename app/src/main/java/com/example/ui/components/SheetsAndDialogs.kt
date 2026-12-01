@@ -369,10 +369,9 @@ fun QuickPresetSheet(
         )
         OutlinedTextField(
           value = threads,
-          onValueChange = { if (it.all(Char::isDigit)) threads = it },
-          label = { Text("Threads (1-20)") },
+          onValueChange = { val clean = it.trim().lowercase(); if (clean.isEmpty() || clean == "auto" || "auto".startsWith(clean) || clean.all(Char::isDigit)) threads = it.trim() },
+          label = { Text("Threads (auto / 1-60)") },
           singleLine = true,
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           modifier = Modifier.weight(1f),
         )
       }
@@ -394,7 +393,7 @@ fun QuickPresetSheet(
                 autoFillOnStart = autoFill,
                 regionChoice = region,
                 accountCount = count.ifBlank { "4" },
-                threads = threads.ifBlank { "3" },
+                threads = threads.ifBlank { "auto" },
                 guildUid = guildUid,
               )
             )
@@ -411,7 +410,7 @@ fun QuickPresetSheet(
                 autoFillOnStart = true,
                 regionChoice = region,
                 accountCount = count.ifBlank { "4" },
-                threads = threads.ifBlank { "3" },
+                threads = threads.ifBlank { "auto" },
                 guildUid = guildUid,
               )
             )

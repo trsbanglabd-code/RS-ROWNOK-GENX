@@ -52,7 +52,7 @@ class PreferencesRepository(private val context: Context) {
             autoFillOnStart = prefs[Keys.PRESET_AUTO_FILL] ?: false,
             regionChoice = prefs[Keys.PRESET_REGION] ?: "1",
             accountCount = prefs[Keys.PRESET_COUNT] ?: "4",
-            threads = prefs[Keys.PRESET_THREADS] ?: "3",
+            threads = prefs[Keys.PRESET_THREADS] ?: "auto",
             guildUid = prefs[Keys.PRESET_GUILD_UID] ?: "",
           ),
       )

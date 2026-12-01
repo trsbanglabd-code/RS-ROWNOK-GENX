@@ -349,13 +349,13 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         when {
           clean.contains("region") || clean.contains("(1/2)") -> preset.regionChoice
           clean.contains("how many") || clean.contains("accounts") -> preset.accountCount
-          clean.contains("threads") -> preset.threads.ifBlank { "3" }
+          clean.contains("threads") -> preset.threads.ifBlank { "auto" }
           clean.contains("guild") || clean.contains("clan") -> preset.guildUid
           else -> null
         }
       if (autoValue != null) {
         viewModelScope.launch {
-          delay(150)
+          delay(80)
           if (_uiState.value.status == TerminalStatus.RUNNING ||
               _uiState.value.status == TerminalStatus.WAITING_INPUT
           ) {
@@ -377,14 +377,15 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
           listOf(
             QuickReplyChip("4 Accounts", "4"),
             QuickReplyChip("8 Accounts", "8"),
-            QuickReplyChip("12 Accounts", "12"),
             QuickReplyChip("20 Accounts", "20"),
+            QuickReplyChip("50 Accounts", "50"),
           )
         clean.contains("threads") ->
           listOf(
-            QuickReplyChip("3 (Default)", "3"),
-            QuickReplyChip("5 Threads", "5"),
-            QuickReplyChip("10 Threads", "10"),
+            QuickReplyChip("⚡ Turbo Auto", "auto"),
+            QuickReplyChip("15 Threads", "15"),
+            QuickReplyChip("30 Threads", "30"),
+            QuickReplyChip("50 Threads", "50"),
           )
         clean.contains("guild") || clean.contains("clan") ->
           buildList {
